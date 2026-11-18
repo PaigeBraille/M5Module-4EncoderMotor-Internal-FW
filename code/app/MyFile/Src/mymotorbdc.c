@@ -40,9 +40,6 @@ volatile uint8_t motor_last_dir[4] = {MDIR_FFW, MDIR_FFW, MDIR_FFW, MDIR_FFW};
 
 void SetMotorDir(uint8_t port,uint8_t dir)
 {
-    if (port < 4) {
-        motor_last_dir[port] = dir;
-    }
     switch(port)
     {
         case PWM_M1:
@@ -147,6 +144,36 @@ void SetMotorPwm(uint8_t port,uint8_t value)
     }
 }
 
+// Drive one motor at a signed duty (-127..127). Duty 0 sets the direction pin high with
+// PWM 0, which brakes the DRV8874 on the v7 board.
+//
+// motor_last_dir records the direction of the last NON-ZERO drive only. It used to be
+// set by every SetMotorDir call, so a stop (duty 0 -> MDIR_REV) flipped it to reverse
+// while the motor was still turning forward, and the encoder fallback counted the
+// stopping edges the wrong way.
+//
+// The magnitude is clamped to 127: a duty of -128 gave 128 * 255 / 127 = 257, which
+// SetMotorPwm's uint8_t truncated to 1, i.e. almost no drive.
+static void DriveMotor(uint8_t port, int32_t duty)
+{
+    if (duty > 127) {
+        duty = 127;
+    } else if (duty < -127) {
+        duty = -127;
+    }
+    if (duty > 0) {
+        motor_last_dir[port] = MDIR_FFW;
+        SetMotorDir(port, MDIR_FFW);
+        SetMotorPwm(port, (uint8_t)(duty * 255 / 127));
+    } else {
+        if (duty < 0) {
+            motor_last_dir[port] = MDIR_REV;
+        }
+        SetMotorDir(port, MDIR_REV);
+        SetMotorPwm(port, (uint8_t)((-duty) * 255 / 127));
+    }
+}
+
 void SetMotorThrottle(uint8_t port, int8_t throttle)
 {
     int32_t ramp_temp;
@@ -185,46 +212,19 @@ void SetMotorThrottle(uint8_t port, int8_t throttle)
                     }
                 }
 
-                if(output[port]>0)
-                {
-                    SetMotorDir(port, MDIR_FFW);
-                    SetMotorPwm(port, output[port] * 255 / 127);
-                }
-                else
-                {
-                    SetMotorDir(port, MDIR_REV);
-                    SetMotorPwm(port, (-output[port]) * 255 / 127);   
-                }        
+                DriveMotor(port, output[port]);
                 output_prev[port] = output[port];
                 my_timestamp_prev[port] = my_timestamp_now[port]; 
             } 
         }
         else {
-            if(throttle>0)
-            {
-                SetMotorDir(port, MDIR_FFW);
-                SetMotorPwm(port, throttle * 255 / 127);
-            }
-            else
-            {
-                SetMotorDir(port, MDIR_REV);
-                SetMotorPwm(port, (-throttle) * 255 / 127);   
-            }
+            DriveMotor(port, throttle);
             output_prev[port] = output[port];
             my_timestamp_prev[port] = my_timestamp_now[port];                         
         } 
     }
     else {
-        if(throttle>0)
-        {
-            SetMotorDir(port, MDIR_FFW);
-            SetMotorPwm(port, throttle * 255 / 127);
-        }
-        else
-        {
-            SetMotorDir(port, MDIR_REV);
-            SetMotorPwm(port, (-throttle) * 255 / 127);
-        }
+        DriveMotor(port, throttle);
     }
 }
 

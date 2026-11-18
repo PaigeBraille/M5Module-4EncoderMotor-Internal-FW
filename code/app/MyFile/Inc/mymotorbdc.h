@@ -12,8 +12,9 @@
 #define MDIR_FFW 0
 #define MDIR_REV 1
 
-// The direction each motor was last driven in (MDIR_FFW / MDIR_REV), kept through a
-// coast. Read by the encoder decoding where an encoder's direction line is missing.
+// The direction of each motor's last NON-ZERO drive (MDIR_FFW / MDIR_REV), kept through a
+// stop, so the edges counted while it slows down go the way it was turning. Read by the
+// encoder decoding where an encoder's direction line is missing.
 extern volatile uint8_t motor_last_dir[4];
 
 void InitMotorPwm(void);
