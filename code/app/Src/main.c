@@ -188,6 +188,15 @@ void init_flash_data(void)
     encoder_ab_mode = flash_data[1];
     soft_start_stop_switch = flash_data[2];
   }
+#ifdef NO_SOFT_START
+  // The soft start ramps the duty at 100 units a second, in steps of at least 100 ms,
+  // whenever a motor in duty mode starts, stops or reverses. A stop from duty 60 keeps
+  // the motor driven for about 0.6 s, and a reverse from +60 to -60 takes 1.2 s, which
+  // looks to the ESP32's motion code like the disc running on past its sensor. Our build turns
+  // it off at every boot, whatever the flash holds, so a duty change takes effect at
+  // once. Register 0xD1 reads back 0 and can still turn it on until the next reset.
+  soft_start_stop_switch = 0;
+#endif
 }
 
 void flash_data_write_back(void)
