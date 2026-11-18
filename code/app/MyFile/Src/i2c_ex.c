@@ -329,49 +329,87 @@ static void I2CRead(uint8_t reg)
 	i2c2_set_send_data(&list_ptr->i2c_buff[offset], len);
 }
 
+// Write len bytes from register reg (the low nibble is the byte offset into the block).
+//
+// Only the elements the write covers are changed. This used to copy the shadow buffer
+// back over the WHOLE live block, and the shadow only holds what the last READ of that
+// block saw: zeroing one motor's encoder set the other three back to their counts at the
+// last read, and writing one motor's duty put the other three back to old duties.
+//
+// A write that covers part of an element (one byte of a 32-bit count) refreshes that
+// element's shadow from the live value first, so its other bytes stay current. This runs
+// in the I2C interrupt, which the encoder interrupt cannot preempt, so the live values
+// cannot change underneath it.
+//
+// The length clamp also subtracted len instead of offset, so a write running past the end
+// of a block could overflow the shadow buffer.
 static void I2CWrite(uint8_t reg, uint8_t* data, uint8_t len)
 {
 	I2CReg_t* list_ptr = reg_list;
 	uint8_t offset = reg & 0x0f;
-	uint8_t num = 0;
+	uint8_t size;
+	uint8_t first;
+	uint8_t last;
 	reg = reg & 0xf0;
-	
+
 	while(list_ptr !=NULL	&& list_ptr->address != reg)
 	{
 		list_ptr = list_ptr->next;
 	}
 
-	if(list_ptr == NULL || list_ptr->len < offset)
+	if(list_ptr == NULL || offset >= list_ptr->len || len == 0)
 	{
 		return ;
 	}
 
-	len = ((list_ptr->len - offset) < len) ? (list_ptr->len - len) : len;
+	if(len > list_ptr->len - offset)
+	{
+		len = list_ptr->len - offset;
+	}
+
+	size = (list_ptr->bit == 16) ? 2 : (list_ptr->bit == 32) ? 4 : 1;
+	first = offset / size;
+	last = (offset + len - 1) / size;
+
+	for(uint8_t i = first; i <= last; i++)
+	{
+		if(size == 2)
+		{
+			list_ptr->i2c_buff[2*i] = list_ptr->user_buff[2*i + 1];
+			list_ptr->i2c_buff[2*i + 1] = list_ptr->user_buff[2*i];
+		}
+		else if(size == 4)
+		{
+			list_ptr->i2c_buff[4*i] = list_ptr->user_buff[4*i + 3];
+			list_ptr->i2c_buff[4*i + 1] = list_ptr->user_buff[4*i + 2];
+			list_ptr->i2c_buff[4*i + 2] = list_ptr->user_buff[4*i + 1];
+			list_ptr->i2c_buff[4*i + 3] = list_ptr->user_buff[4*i];
+		}
+		else
+		{
+			list_ptr->i2c_buff[i] = list_ptr->user_buff[i];
+		}
+	}
 
 	memcpy(&list_ptr->i2c_buff[offset], data, len);
-	
-	if(list_ptr->bit == 16)
+
+	for(uint8_t i = first; i <= last; i++)
 	{
-		num = list_ptr->len / 2;
-		for(uint8_t i = 0; i < num; i++)
+		if(size == 2)
 		{
 			*(uint16_t *)&list_ptr->user_buff[i*2] = (list_ptr->i2c_buff[2*i] << 8) | list_ptr->i2c_buff[2*i + 1];
 		}
-	}
-	else if(list_ptr->bit == 32)
-	{
-		num = list_ptr->len / 4;
-		for(uint8_t i = 0; i < num; i++)
+		else if(size == 4)
 		{
-			*(uint32_t *)&list_ptr->user_buff[i*4] = (list_ptr->i2c_buff[4*i] << 24) | 
-																							 (list_ptr->i2c_buff[4*i + 1] << 16) |
-																							 (list_ptr->i2c_buff[4*i + 2] << 8) |
-																							 (list_ptr->i2c_buff[4*i + 3]);
+			*(uint32_t *)&list_ptr->user_buff[i*4] = ((uint32_t)list_ptr->i2c_buff[4*i] << 24) |
+			                                         ((uint32_t)list_ptr->i2c_buff[4*i + 1] << 16) |
+			                                         ((uint32_t)list_ptr->i2c_buff[4*i + 2] << 8) |
+			                                         ((uint32_t)list_ptr->i2c_buff[4*i + 3]);
 		}
-	}
-	else
-	{
-		memcpy(list_ptr->user_buff, list_ptr->i2c_buff, list_ptr->len);
+		else
+		{
+			list_ptr->user_buff[i] = list_ptr->i2c_buff[i];
+		}
 	}
 }
 
